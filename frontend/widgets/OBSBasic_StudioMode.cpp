@@ -187,6 +187,9 @@ void OBSBasic::SetPreviewProgramMode(bool enabled)
 		return;
 	}
 
+	if (enabled && showBothCanvases)
+		SetShowBothCanvases(false);
+
 	os_atomic_set_bool(&previewProgramMode, enabled);
 	emit PreviewProgramModeChanged(enabled);
 
@@ -342,6 +345,11 @@ void OBSBasic::ResizeProgram(uint32_t cx, uint32_t cy)
 
 void OBSBasic::UpdatePreviewProgramIndicators()
 {
+	if (showBothCanvases) {
+		UpdateShowBothCanvasLabels();
+		return;
+	}
+
 	bool labels = previewProgramMode ? config_get_bool(App()->GetUserConfig(), "BasicWindow", "StudioModeLabels")
 					 : false;
 

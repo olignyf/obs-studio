@@ -25,6 +25,7 @@
 #include <oauth/Auth.hpp>
 #include <utility/BasicOutputHandler.hpp>
 #include <utility/OBSCanvas.hpp>
+#include <utility/OBSEventFilter.hpp>
 #include <utility/PreviewProgramSizeObserver.hpp>
 #include <utility/VCamConfig.hpp>
 #include <utility/platform.hpp>
@@ -41,11 +42,14 @@
 
 #include <QAccessible>
 #include <QComboBox>
+#include <QLabel>
 #include <QPointer>
 #include <QSystemTrayIcon>
+#include <QVBoxLayout>
 
 #include <deque>
 #include <map>
+#include <memory>
 
 extern volatile bool recording_paused;
 
@@ -1156,6 +1160,18 @@ private:
 	std::map<std::string, OBSWeakSource> currentScenePerCanvas;
 	QPointer<QComboBox> canvasSelector;
 
+	bool showBothCanvases = false;
+	QPointer<QWidget> canvasSelectorRow;
+	QPointer<QWidget> companionCanvasWidget;
+	QPointer<QVBoxLayout> companionCanvasLayout;
+	QPointer<QLabel> companionCanvasLabel;
+	QPointer<OBSQTDisplay> companionCanvasDisplay;
+	std::unique_ptr<OBSEventFilter> companionCanvasClickFilter;
+	std::unique_ptr<OBSEventFilter> mainCanvasClickFilter;
+	int companionCanvasX = 0, companionCanvasY = 0;
+	int companionCanvasCX = 0, companionCanvasCY = 0;
+	float companionCanvasScale = 0.0f;
+
 	static void CanvasRemoved(void *data, calldata_t *params);
 	void ClearCanvases();
 	void InitCanvasSwitcher();
@@ -1163,6 +1179,13 @@ private:
 	void RefreshScenesForEditingCanvas();
 	void SyncCanvasScenesToUI();
 	void ApplyEditingCanvasScene(OBSSource scene, bool force);
+	void SetShowBothCanvases(bool enabled);
+	void CreateCompanionCanvasDisplay();
+	void DestroyCompanionCanvasDisplay();
+	void UpdateShowBothCanvasLabels();
+	void UpdateShowBothSelectionBorders();
+	void ResizeCompanionCanvas(uint32_t cx, uint32_t cy);
+	static void RenderCompanionCanvas(void *data, uint32_t cx, uint32_t cy);
 
 public:
 	const std::vector<OBS::Canvas> &GetCanvases() const noexcept { return canvases; }
@@ -1170,6 +1193,7 @@ public:
 	const OBS::Canvas &AddCanvas(const std::string &name, obs_video_info *ovi = nullptr, int flags = 0);
 	OBSCanvasAutoRelease GetEditingCanvas();
 	bool IsEditingMainCanvas();
+	bool IsShowBothCanvases() const { return showBothCanvases; }
 	bool SourceBelongsToEditingCanvas(obs_source_t *source);
 	obs_canvas_t *EnsureSecondScreenCanvas();
 	void SetEditingCanvas(obs_canvas_t *canvas);
@@ -1178,6 +1202,8 @@ public:
 public slots:
 	bool RemoveCanvas(OBSCanvas canvas);
 	void CanvasSelectorChanged(int index);
+	void MainCanvasPaneClicked();
+	void CompanionCanvasClicked();
 
 	/* -------------------------------------
 	 * MARK: - OBSBasic_SceneItems

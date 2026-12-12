@@ -137,9 +137,16 @@ void OBSBasic::RenderMain(void *data, uint32_t, uint32_t)
 	OBSBasic *window = static_cast<OBSBasic *>(data);
 	obs_video_info ovi;
 	OBSCanvasAutoRelease editing = window->GetEditingCanvas();
+	const bool showBoth = window->IsShowBothCanvases();
+	const bool editingMain = window->IsEditingMainCanvas();
 
-	if (!editing || !obs_canvas_get_video_info(editing, &ovi))
+	if (showBoth) {
+		OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+		if (!obs_canvas_get_video_info(mainCanvas, &ovi))
+			obs_get_video_info(&ovi);
+	} else if (!editing || !obs_canvas_get_video_info(editing, &ovi)) {
 		obs_get_video_info(&ovi);
+	}
 
 	window->previewCX = int(window->previewScale * float(ovi.base_width));
 	window->previewCY = int(window->previewScale * float(ovi.base_height));
@@ -155,17 +162,20 @@ void OBSBasic::RenderMain(void *data, uint32_t, uint32_t)
 
 	gs_ortho(-window->previewX, right, -window->previewY, bottom, -100.0f, 100.0f);
 
-	window->ui->preview->DrawOverflow();
+	if (!showBoth || editingMain)
+		window->ui->preview->DrawOverflow();
 
 	/* --------------------------------------- */
 
 	gs_ortho(0.0f, float(ovi.base_width), 0.0f, float(ovi.base_height), -100.0f, 100.0f);
 	gs_set_viewport(window->previewX, window->previewY, window->previewCX, window->previewCY);
 
-	if (window->IsPreviewProgramMode() || !window->IsEditingMainCanvas()) {
+	if (showBoth) {
+		obs_render_main_texture_src_color_only();
+	} else if (window->IsPreviewProgramMode() || !editingMain) {
 		window->DrawBackdrop(float(ovi.base_width), float(ovi.base_height));
 
-		if (!window->IsEditingMainCanvas() && editing) {
+		if (!editingMain && editing) {
 			obs_render_canvas_texture_src_color_only(editing);
 		} else {
 			OBSScene scene = window->GetCurrentScene();
@@ -187,7 +197,7 @@ void OBSBasic::RenderMain(void *data, uint32_t, uint32_t)
 	uint32_t targetCX = window->previewCX;
 	uint32_t targetCY = window->previewCY;
 
-	if (window->drawSafeAreas) {
+	if (window->drawSafeAreas && (!showBoth || editingMain)) {
 		RenderSafeAreas(window->actionSafeMargin, targetCX, targetCY);
 		RenderSafeAreas(window->graphicsSafeMargin, targetCX, targetCY);
 		RenderSafeAreas(window->fourByThreeSafeMargin, targetCX, targetCY);
@@ -196,13 +206,15 @@ void OBSBasic::RenderMain(void *data, uint32_t, uint32_t)
 		RenderSafeAreas(window->rightLine, targetCX, targetCY);
 	}
 
-	window->ui->preview->DrawSceneEditing();
+	if (!showBoth || editingMain) {
+		window->ui->preview->DrawSceneEditing();
 
-	if (window->drawSpacingHelpers) {
-		window->ui->preview->DrawSpacingHelpers();
+		if (window->drawSpacingHelpers) {
+			window->ui->preview->DrawSpacingHelpers();
+		}
+
+		window->ui->preview->DrawSnapGuides();
 	}
-
-	window->ui->preview->DrawSnapGuides();
 
 	/* --------------------------------------- */
 

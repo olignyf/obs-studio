@@ -17,13 +17,20 @@
 
 #include "OBSBasic.hpp"
 
+#include <utility/display-helpers.hpp>
+
 #include <qt-wrappers.hpp>
 
+#include <QEvent>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QMouseEvent>
+#include <QSizePolicy>
+#include <QVBoxLayout>
 
 namespace {
 constexpr const char *kSecondScreenCanvasName = "Second Screen";
+constexpr const char *kShowBothCanvasesId = "__show_both__";
 }
 
 void OBSBasic::CanvasRemoved(void *data, calldata_t *params)
@@ -196,10 +203,26 @@ void OBSBasic::SetEditingCanvas(obs_canvas_t *canvas)
 	obs_video_info ovi;
 	if (obs_canvas_get_video_info(canvas, &ovi)) {
 		emit CanvasResized(ovi.base_width, ovi.base_height);
-		ResizePreview(ovi.base_width, ovi.base_height);
+		if (showBothCanvases) {
+			OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+			obs_video_info mainOvi;
+			if (obs_canvas_get_video_info(mainCanvas, &mainOvi))
+				ResizePreview(mainOvi.base_width, mainOvi.base_height);
+		} else {
+			ResizePreview(ovi.base_width, ovi.base_height);
+		}
 	}
 
 	UpdateCanvasSelector();
+
+	if (showBothCanvases) {
+		UpdateShowBothCanvasLabels();
+		UpdateShowBothSelectionBorders();
+		obs_canvas_t *second = EnsureSecondScreenCanvas();
+		obs_video_info secondOvi;
+		if (second && obs_canvas_get_video_info(second, &secondOvi))
+			ResizeCompanionCanvas(secondOvi.base_width, secondOvi.base_height);
+	}
 }
 
 void OBSBasic::SyncCanvasScenesToUI()
@@ -329,18 +352,20 @@ void OBSBasic::InitCanvasSwitcher()
 	if (canvasSelector)
 		return;
 
-	auto *row = new QWidget(ui->previewContainer);
-	auto *layout = new QHBoxLayout(row);
-	layout->setContentsMargins(0, 0, 0, 0);
+	canvasSelectorRow = new QWidget();
+	auto *layout = new QHBoxLayout(canvasSelectorRow);
+	layout->setContentsMargins(4, 4, 4, 2);
 	layout->setSpacing(8);
 
-	auto *label = new QLabel(QTStr("Basic.Main.EditingCanvas"), row);
-	canvasSelector = new QComboBox(row);
+	auto *label = new QLabel(QTStr("Basic.Main.EditingCanvas"), canvasSelectorRow);
+	canvasSelector = new QComboBox(canvasSelectorRow);
 	canvasSelector->setMinimumWidth(160);
 	layout->addWidget(label);
 	layout->addWidget(canvasSelector, 1);
+	layout->addStretch(1);
 
-	ui->previewTextLayout->insertWidget(0, row);
+	const int editorIndex = ui->verticalLayout->indexOf(ui->canvasEditor);
+	ui->verticalLayout->insertWidget(editorIndex >= 0 ? editorIndex : 0, canvasSelectorRow);
 
 	connect(canvasSelector, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 		&OBSBasic::CanvasSelectorChanged);
@@ -367,6 +392,14 @@ void OBSBasic::UpdateCanvasSelector()
 					QString::fromUtf8(obs_canvas_get_uuid(canvas)));
 	}
 
+	canvasSelector->addItem(QTStr("Basic.Main.ShowBothCanvases"), QString::fromUtf8(kShowBothCanvasesId));
+
+	if (showBothCanvases) {
+		int idx = canvasSelector->findData(QString::fromUtf8(kShowBothCanvasesId));
+		canvasSelector->setCurrentIndex(idx >= 0 ? idx : 0);
+		return;
+	}
+
 	int idx = canvasSelector->findData(QString::fromUtf8(obs_canvas_get_uuid(editing)));
 	if (idx < 0)
 		idx = 0;
@@ -379,8 +412,276 @@ void OBSBasic::CanvasSelectorChanged(int index)
 		return;
 
 	const QString uuid = canvasSelector->itemData(index).toString();
+	if (uuid == QString::fromUtf8(kShowBothCanvasesId)) {
+		SetShowBothCanvases(true);
+		return;
+	}
+
+	SetShowBothCanvases(false);
+
 	OBSCanvasAutoRelease canvas = obs_get_canvas_by_uuid(QT_TO_UTF8(uuid));
 	if (!canvas)
 		canvas = obs_get_main_canvas();
 	SetEditingCanvas(canvas);
+}
+
+void OBSBasic::CreateCompanionCanvasDisplay()
+{
+	if (companionCanvasDisplay)
+		return;
+
+	companionCanvasDisplay = new OBSQTDisplay();
+	companionCanvasDisplay->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+	companionCanvasDisplay->setCursor(Qt::PointingHandCursor);
+	companionCanvasDisplay->setToolTip(QTStr("Basic.Main.EditingCanvas"));
+
+	auto displayResize = [this]() {
+		obs_canvas_t *second = EnsureSecondScreenCanvas();
+		obs_video_info ovi;
+		if (second && obs_canvas_get_video_info(second, &ovi))
+			ResizeCompanionCanvas(ovi.base_width, ovi.base_height);
+	};
+
+	connect(companionCanvasDisplay.data(), &OBSQTDisplay::DisplayResized, this, displayResize);
+
+	auto addDisplay = [this](OBSQTDisplay *window) {
+		obs_display_add_draw_callback(window->GetDisplay(), OBSBasic::RenderCompanionCanvas, this);
+
+		obs_canvas_t *second = EnsureSecondScreenCanvas();
+		obs_video_info ovi;
+		if (second && obs_canvas_get_video_info(second, &ovi))
+			ResizeCompanionCanvas(ovi.base_width, ovi.base_height);
+	};
+
+	connect(companionCanvasDisplay.data(), &OBSQTDisplay::DisplayCreated, this, addDisplay);
+
+	companionCanvasClickFilter = std::make_unique<OBSEventFilter>([this](QObject *, QEvent *event) {
+		if (event->type() == QEvent::MouseButtonPress) {
+			auto *mouse = static_cast<QMouseEvent *>(event);
+			if (mouse->button() == Qt::LeftButton) {
+				CompanionCanvasClicked();
+				return true;
+			}
+		}
+		return false;
+	});
+	companionCanvasDisplay->installEventFilter(companionCanvasClickFilter.get());
+}
+
+void OBSBasic::DestroyCompanionCanvasDisplay()
+{
+	if (companionCanvasClickFilter) {
+		if (companionCanvasDisplay)
+			companionCanvasDisplay->removeEventFilter(companionCanvasClickFilter.get());
+		if (companionCanvasLabel)
+			companionCanvasLabel->removeEventFilter(companionCanvasClickFilter.get());
+		if (companionCanvasWidget)
+			companionCanvasWidget->removeEventFilter(companionCanvasClickFilter.get());
+	}
+	if (mainCanvasClickFilter) {
+		if (ui->previewContainer)
+			ui->previewContainer->removeEventFilter(mainCanvasClickFilter.get());
+		if (ui->preview)
+			ui->preview->removeEventFilter(mainCanvasClickFilter.get());
+		if (ui->previewLabel)
+			ui->previewLabel->removeEventFilter(mainCanvasClickFilter.get());
+	}
+
+	companionCanvasClickFilter.reset();
+	mainCanvasClickFilter.reset();
+
+	ui->previewContainer->setStyleSheet(QString());
+
+	delete companionCanvasLabel;
+	delete companionCanvasDisplay;
+	delete companionCanvasWidget;
+	companionCanvasLayout = nullptr;
+
+	if (sizeObserver) {
+		sizeObserver->deleteLater();
+		sizeObserver = nullptr;
+	}
+}
+
+void OBSBasic::SetShowBothCanvases(bool enabled)
+{
+	if (showBothCanvases == enabled)
+		return;
+
+	if (enabled && IsPreviewProgramMode())
+		SetPreviewProgramMode(false);
+
+	showBothCanvases = enabled;
+
+	if (enabled) {
+		if (!previewEnabled)
+			EnablePreviewDisplay(true);
+
+		EnsureSecondScreenCanvas();
+		CreateCompanionCanvasDisplay();
+
+		companionCanvasLabel = new QLabel(this);
+		companionCanvasLabel->setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Preferred);
+		companionCanvasLabel->setProperty("class", "label-preview-title");
+
+		companionCanvasWidget = new QWidget();
+		companionCanvasWidget->setObjectName(QStringLiteral("companionCanvasWidget"));
+		companionCanvasWidget->setCursor(Qt::PointingHandCursor);
+		companionCanvasLayout = new QVBoxLayout();
+		companionCanvasLayout->setContentsMargins(2, 2, 2, 2);
+		companionCanvasLayout->setSpacing(0);
+		companionCanvasLayout->addWidget(companionCanvasLabel);
+		companionCanvasLayout->addWidget(companionCanvasDisplay);
+		companionCanvasWidget->setLayout(companionCanvasLayout);
+		companionCanvasWidget->installEventFilter(companionCanvasClickFilter.get());
+		companionCanvasLabel->installEventFilter(companionCanvasClickFilter.get());
+
+		mainCanvasClickFilter = std::make_unique<OBSEventFilter>([this](QObject *, QEvent *event) {
+			if (!showBothCanvases || IsEditingMainCanvas())
+				return false;
+			if (event->type() != QEvent::MouseButtonPress)
+				return false;
+			auto *mouse = static_cast<QMouseEvent *>(event);
+			if (mouse->button() != Qt::LeftButton)
+				return false;
+			MainCanvasPaneClicked();
+			return true;
+		});
+		ui->previewContainer->installEventFilter(mainCanvasClickFilter.get());
+		ui->preview->installEventFilter(mainCanvasClickFilter.get());
+		ui->previewLabel->installEventFilter(mainCanvasClickFilter.get());
+
+		ui->previewTextLayout->setContentsMargins(2, 2, 2, 2);
+		ui->previewLayout->addWidget(companionCanvasWidget);
+		sizeObserver = new PreviewProgramSizeObserver(ui->preview, companionCanvasDisplay, this);
+
+		OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+		obs_video_info mainOvi;
+		if (obs_canvas_get_video_info(mainCanvas, &mainOvi))
+			ResizePreview(mainOvi.base_width, mainOvi.base_height);
+
+		obs_canvas_t *second = EnsureSecondScreenCanvas();
+		obs_video_info secondOvi;
+		if (second && obs_canvas_get_video_info(second, &secondOvi))
+			ResizeCompanionCanvas(secondOvi.base_width, secondOvi.base_height);
+
+		UpdateShowBothCanvasLabels();
+		UpdateShowBothSelectionBorders();
+	} else {
+		ui->previewTextLayout->setContentsMargins(0, 0, 0, 0);
+		DestroyCompanionCanvasDisplay();
+		UpdatePreviewProgramIndicators();
+	}
+
+	UpdateCanvasSelector();
+}
+
+void OBSBasic::UpdateShowBothCanvasLabels()
+{
+	if (!showBothCanvases)
+		return;
+
+	obs_canvas_t *second = EnsureSecondScreenCanvas();
+	const QString secondName =
+		second ? QString::fromUtf8(obs_canvas_get_name(second)) : QString::fromUtf8(kSecondScreenCanvasName);
+
+	ui->previewLabel->setVisible(true);
+	ui->previewLabel->setText(QTStr("Basic.Main.MainCanvas"));
+
+	if (companionCanvasLabel) {
+		companionCanvasLabel->setVisible(true);
+		companionCanvasLabel->setText(secondName);
+	}
+}
+
+void OBSBasic::UpdateShowBothSelectionBorders()
+{
+	if (!showBothCanvases) {
+		ui->previewContainer->setStyleSheet(QString());
+		return;
+	}
+
+	constexpr const char *selected =
+		"border: 2px solid #4A9EFF; border-radius: 2px; background-clip: padding-box;";
+	constexpr const char *idle = "border: 2px solid transparent; border-radius: 2px;";
+
+	ui->previewContainer->setStyleSheet(QStringLiteral("QWidget#previewContainer { %1 }")
+						    .arg(QLatin1String(IsEditingMainCanvas() ? selected : idle)));
+
+	if (companionCanvasWidget) {
+		companionCanvasWidget->setStyleSheet(
+			QStringLiteral("QWidget#companionCanvasWidget { %1 }")
+				.arg(QLatin1String(IsEditingMainCanvas() ? idle : selected)));
+	}
+}
+
+void OBSBasic::MainCanvasPaneClicked()
+{
+	if (!showBothCanvases)
+		return;
+
+	OBSCanvasAutoRelease mainCanvas = obs_get_main_canvas();
+	SetEditingCanvas(mainCanvas);
+}
+
+void OBSBasic::CompanionCanvasClicked()
+{
+	if (!showBothCanvases)
+		return;
+
+	obs_canvas_t *second = EnsureSecondScreenCanvas();
+	if (!second)
+		return;
+
+	SetEditingCanvas(second);
+}
+
+void OBSBasic::ResizeCompanionCanvas(uint32_t cx, uint32_t cy)
+{
+	if (!companionCanvasDisplay)
+		return;
+
+	QSize targetSize = GetPixelSize(companionCanvasDisplay);
+	GetScaleAndCenterPos(int(cx), int(cy), targetSize.width() - PREVIEW_EDGE_SIZE * 2,
+			     targetSize.height() - PREVIEW_EDGE_SIZE * 2, companionCanvasX, companionCanvasY,
+			     companionCanvasScale);
+
+	companionCanvasX += float(PREVIEW_EDGE_SIZE);
+	companionCanvasY += float(PREVIEW_EDGE_SIZE);
+}
+
+void OBSBasic::RenderCompanionCanvas(void *data, uint32_t, uint32_t)
+{
+	OBSBasic *window = static_cast<OBSBasic *>(data);
+	if (!window->showBothCanvases || !window->companionCanvasDisplay)
+		return;
+
+	obs_canvas_t *second = window->EnsureSecondScreenCanvas();
+	if (!second)
+		return;
+
+	obs_video_info ovi;
+	if (!obs_canvas_get_video_info(second, &ovi))
+		return;
+
+	GS_DEBUG_MARKER_BEGIN(GS_DEBUG_COLOR_DEFAULT, "RenderCompanionCanvas");
+
+	window->companionCanvasCX = int(window->companionCanvasScale * float(ovi.base_width));
+	window->companionCanvasCY = int(window->companionCanvasScale * float(ovi.base_height));
+
+	gs_viewport_push();
+	gs_projection_push();
+
+	gs_ortho(0.0f, float(ovi.base_width), 0.0f, float(ovi.base_height), -100.0f, 100.0f);
+	gs_set_viewport(window->companionCanvasX, window->companionCanvasY, window->companionCanvasCX,
+			window->companionCanvasCY);
+
+	window->DrawBackdrop(float(ovi.base_width), float(ovi.base_height));
+	obs_render_canvas_texture_src_color_only(second);
+	gs_load_vertexbuffer(nullptr);
+
+	gs_projection_pop();
+	gs_viewport_pop();
+
+	GS_DEBUG_MARKER_END();
 }

@@ -65,23 +65,33 @@ git push origin master
 
 Or push any branch that you will tag (the tag must point at the commit you want).
 
-### 2. Create and push a version tag
+### 2. Prefer a `release/**` branch build — do not push a version tag to trigger CI
 
-```powershell
-git tag -a 33.0.1-frank.1 -m "OBS Studio 33.0.1-frank.1"
-git push origin 33.0.1-frank.1
-```
+**Do not** push a version-like tag (`33.1.0-rc1`, `33.1.0-x-rc1`, `X.Y.Z`, …) just to start a build on the fork.
 
-Use a tag that still matches the version regex above if you want CI’s release renaming logic to treat it as a release candidate / beta. A custom suffix like `-frank.1` is fine for humans, but the workflow’s “valid tag” check only accepts `X.Y.Z`, `X.Y.Z-betaN`, and `X.Y.Z-rcN`. Prefer one of those forms for fork releases as well:
+When the ref name looks like a version, macOS CI switches from a normal `xcodebuild build` to `archive` + `exportArchive`, which requires Apple `teamID` / signing secrets. On a fork those secrets are missing, so macOS fails with:
 
-```powershell
-git tag -a 33.0.1-rc99 -m "Fork build 33.0.1-rc99"
-git push origin 33.0.1-rc99
-```
+`exportArchive "teamID" should be non-empty`
+
+even though the same commit built fine on `release/33.1-x`.
+
+Also:
+
+- Tags are **not** branch names. Keep shipping from `release/33.1-x` (or `master`). Do not invent a tag like `release/33.1.0-x-rc1`.
+- `git push origin HEAD` does **not** push tags. Tags need `git push origin <tag>`.
+- Empty commits / `*.md`-only pushes do not start the Push workflow (`paths-ignore`).
+
+**Fork workflow that works:**
+
+1. Push code on `release/33.1-x` (touch `.github/ci-trigger.txt` if needed).
+2. Wait for the **branch** Push run; download Windows zips from Artifacts.
+3. Create a GitHub Release in the UI (or with `gh`), create a **new** tag there targeting `release/33.1-x`, attach the zips, mark prerelease.
+
+If you already pushed a version tag and macOS failed, you can still use the Windows artifacts from that run or from the earlier green branch run. You do not need a successful macOS job to publish a Windows zip.
 
 ### 3. Wait for the Push workflow
 
-Open **Actions** on the fork and wait for the **Push** run for that tag / commit to finish.
+Open **Actions** on the fork and wait for the **branch** Push run to finish.
 
 Windows artifacts look like:
 
@@ -163,10 +173,10 @@ Confirm these exist before packaging:
 ## Suggested release checklist
 
 1. Sync with upstream (fetch branch + tags).
-2. Push upstream tags to the fork: `git push origin --tags`.
+2. Push upstream tags to the fork: `git push origin --tags` (needed for CMake version in CI).
 3. Merge your feature branch into the commit you will ship.
-4. Push the branch (with a non-markdown change if you need CI), then push a valid version tag.
-5. Confirm the **Push** workflow succeeded.
-6. Download Windows (and any other) artifacts.
-7. Create a GitHub Release on the fork and attach the zips.
+4. Push `release/33.1-x` (non-markdown change if you need CI). Do **not** push a version tag just to build.
+5. Confirm the **branch** Push workflow succeeded (macOS may still fail on a version-tag push; use the branch run).
+6. Download Windows artifacts.
+7. Create a GitHub Release on the fork (new tag targeting that branch) and attach the zips.
 8. Mark prereleases clearly; do not present unsigned fork builds as official OBS.
