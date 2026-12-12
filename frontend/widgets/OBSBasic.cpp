@@ -419,6 +419,9 @@ OBSBasic::OBSBasic(QWidget *parent) : OBSMainWindow(parent), undo_s(ui), ui(new 
 	SETUP_DOCK(ui->transitionsDock);
 	SETUP_DOCK(controlsDock);
 	SETUP_DOCK(statsDock);
+	if (canvasSelectorDock) {
+		SETUP_DOCK(canvasSelectorDock);
+	}
 #undef SETUP_DOCK
 
 	// Register shortcuts for Undo/Redo

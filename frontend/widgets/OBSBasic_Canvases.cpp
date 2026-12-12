@@ -17,6 +17,7 @@
 
 #include "OBSBasic.hpp"
 
+#include <docks/OBSDock.hpp>
 #include <utility/display-helpers.hpp>
 
 #include <qt-wrappers.hpp>
@@ -352,20 +353,30 @@ void OBSBasic::InitCanvasSwitcher()
 	if (canvasSelector)
 		return;
 
-	canvasSelectorRow = new QWidget();
-	auto *layout = new QHBoxLayout(canvasSelectorRow);
-	layout->setContentsMargins(4, 4, 4, 2);
-	layout->setSpacing(8);
+	canvasSelectorDock = new OBSDock(this);
+	canvasSelectorDock->setObjectName(QStringLiteral("canvasSelectorDock"));
+	canvasSelectorDock->setWindowTitle(QTStr("Basic.Main.EditingCanvas"));
+	canvasSelectorDock->setFeatures(QDockWidget::DockWidgetClosable | QDockWidget::DockWidgetMovable |
+					QDockWidget::DockWidgetFloatable);
+	canvasSelectorDock->setAllowedAreas(Qt::AllDockWidgetAreas);
 
-	auto *label = new QLabel(QTStr("Basic.Main.EditingCanvas"), canvasSelectorRow);
-	canvasSelector = new QComboBox(canvasSelectorRow);
+	/* Label is the dock title bar so it is the only drag handle — no extra header. */
+	auto *label = new QLabel(QTStr("Basic.Main.EditingCanvas"));
+	label->setContentsMargins(8, 4, 8, 4);
+	label->setCursor(Qt::OpenHandCursor);
+	label->setProperty("class", "label-preview-title");
+	canvasSelectorDock->setTitleBarWidget(label);
+
+	auto *content = new QWidget(canvasSelectorDock);
+	auto *layout = new QHBoxLayout(content);
+	layout->setContentsMargins(8, 2, 8, 6);
+	layout->setSpacing(0);
+	canvasSelector = new QComboBox(content);
 	canvasSelector->setMinimumWidth(160);
-	layout->addWidget(label);
 	layout->addWidget(canvasSelector, 1);
-	layout->addStretch(1);
+	canvasSelectorDock->setWidget(content);
 
-	const int editorIndex = ui->verticalLayout->indexOf(ui->canvasEditor);
-	ui->verticalLayout->insertWidget(editorIndex >= 0 ? editorIndex : 0, canvasSelectorRow);
+	addDockWidget(Qt::TopDockWidgetArea, canvasSelectorDock);
 
 	connect(canvasSelector, QOverload<int>::of(&QComboBox::currentIndexChanged), this,
 		&OBSBasic::CanvasSelectorChanged);

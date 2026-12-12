@@ -1161,7 +1161,7 @@ private:
 	QPointer<QComboBox> canvasSelector;
 
 	bool showBothCanvases = false;
-	QPointer<QWidget> canvasSelectorRow;
+	QPointer<OBSDock> canvasSelectorDock;
 	QPointer<QWidget> companionCanvasWidget;
 	QPointer<QVBoxLayout> companionCanvasLayout;
 	QPointer<QLabel> companionCanvasLabel;
