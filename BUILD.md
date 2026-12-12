@@ -6,10 +6,16 @@ Official wiki (dev machine setup): [Install Instructions](https://github.com/obs
 
 ## First sync with release branch
 
+```powershell
 git fetch upstream release/33.1
+git fetch upstream --tags
 git checkout -b release/33.1-x
 git rebase upstream/release/33.1
 git push --force-with-lease origin release/33.1-x
+# Forks do not get tags automatically. CI needs them for CMake version
+# (otherwise configure fails with VERSION "<hash>" format invalid).
+git push origin --tags
+```
 
 ## What CI already does
 
@@ -28,11 +34,21 @@ Tags must match one of:
 - `X.Y.Z` — stable (example: `33.0.1`)
 - `X.Y.Z-betaN` or `X.Y.Z-rcN` — prerelease (example: `33.0.1-rc1`)
 
-OBS also uses tags for `git describe` / CMake version. Fetch upstream tags into this clone before tagging if you do not have them yet:
+OBS also uses tags for `git describe` / CMake version. Fetch upstream tags into this clone, then **push them to your fork** so GitHub Actions can see them. A fork starts with **zero tags**; without them, CI fails in `versionconfig.cmake` with `VERSION "<hash>" format invalid`.
 
 ```powershell
 git fetch upstream --tags
+git push origin --tags
 ```
+
+To push only a few tags instead of all of them:
+
+```powershell
+git push origin 33.1.0-rc1
+git push origin 33.0.0
+```
+
+Empty commits and pushes that only change `*.md` files do **not** start the Push workflow. Touch a non-markdown file (for example `.github/ci-trigger.txt`) when you need to re-trigger CI.
 
 ## Publish from GitHub Actions (recommended)
 
@@ -146,10 +162,11 @@ Confirm these exist before packaging:
 
 ## Suggested release checklist
 
-1. Sync `master` with upstream (and fetch tags).
-2. Merge your feature branch into the commit you will tag.
-3. Push the branch, then push a valid version tag.
-4. Confirm the **Push** workflow succeeded.
-5. Download Windows (and any other) artifacts.
-6. Create a GitHub Release on the fork and attach the zips.
-7. Mark prereleases clearly; do not present unsigned fork builds as official OBS.
+1. Sync with upstream (fetch branch + tags).
+2. Push upstream tags to the fork: `git push origin --tags`.
+3. Merge your feature branch into the commit you will ship.
+4. Push the branch (with a non-markdown change if you need CI), then push a valid version tag.
+5. Confirm the **Push** workflow succeeded.
+6. Download Windows (and any other) artifacts.
+7. Create a GitHub Release on the fork and attach the zips.
+8. Mark prereleases clearly; do not present unsigned fork builds as official OBS.
