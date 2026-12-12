@@ -4,6 +4,13 @@ This fork uses the same GitHub Actions workflows as upstream OBS Studio. Use thi
 
 Official wiki (dev machine setup): [Install Instructions](https://github.com/obsproject/obs-studio/wiki/Install-Instructions)
 
+## First sync with release branch
+
+git fetch upstream release/33.1
+git checkout -b release/33.1-x
+git rebase upstream/release/33.1
+git push --force-with-lease origin release/33.1-x
+
 ## What CI already does
 
 | Trigger | Workflow | Result |
